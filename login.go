@@ -63,7 +63,11 @@ func pinDigest(userType uint, pin []byte) []byte {
 // login logs the persistent session in with pin, which it wipes, and records or checks the
 // login as described above. A token that was logged in outside crypto11 has no record, and its
 // existing login is accepted as before.
-func (c *Context) login(userType uint, pin []byte) error {
+//
+// With requireFresh, CKR_USER_ALREADY_LOGGED_IN is returned as the error whatever the record
+// says: the caller wants a login of its own, to be undone by LogoutAndClose, not another
+// Context's.
+func (c *Context) login(userType uint, pin []byte, requireFresh bool) error {
 	digest := pinDigest(userType, pin)
 	loginMu.Lock()
 	defer loginMu.Unlock()
@@ -79,6 +83,9 @@ func (c *Context) login(userType uint, pin []byte) error {
 		loginRecords[key] = digest
 		return nil
 	case errors.As(err, &pErr) && pErr == pkcs11.CKR_USER_ALREADY_LOGGED_IN:
+		if requireFresh {
+			return err
+		}
 		if recorded, ok := loginRecords[key]; ok && !hmac.Equal(recorded, digest) {
 			return errLoginPINMismatch
 		}

@@ -1,0 +1,85 @@
+<!--
+SPDX-FileCopyrightText: 2026 Mattermost, Inc.
+SPDX-License-Identifier: MIT
+-->
+
+# Mattermost fork: maintenance
+
+This branch (`crypto11_MM-70954-p17-v2-kmd-patches`) is Mattermost's fork of
+[eclipse-keypont/crypto11](https://github.com/eclipse-keypont/crypto11), on v2, for the
+[KMD plugin](https://github.com/mattermost/mattermost-plugin-kmd). The module path stays
+`github.com/eclipse-keypont/crypto11/v2`, so KMD imports the upstream path and a `replace` in its
+`go.mod` points it here; deleting the `replace` returns KMD to upstream.
+
+## Upstream base
+
+Tag `v2.0.3` (`1dc0243`). Everything else here is upstream's.
+
+## What the fork changes, and why
+
+Three patches. KMD needs each for a contract v2 doesn't give it, and each has a test that fails
+on `v2.0.3`.
+
+1. **`SealError`** (`aead.go`, `aead_seal_error_test.go`). `AEAD.Seal` can't return an error, so
+   it panics. Upstream panics with the bare error for every failure of its session or of the
+   token. The fork panics with `&SealError{Err: err}` for all of them: failing to get a session (a
+   closing Context, the pool, `C_OpenSession`, a lost login, a changed token), a native error from
+   the operation, and the token-behaviour errors (`errBadGCMNonceSize`, `errGCMIVNotGenerated`,
+   `errAEADOutputLength`). KMD recovers `*SealError` and nothing else, so a token fault is a fixed
+   error and a programmer bug still crashes. `Unwrap` returns the cause, which keeps its
+   `pkcs11.Error`. The nonce-length panic (`errGCMNonceLength`, a caller bug raised before a
+   session is taken) stays unmarked. `TestGCMIVFromHSMNotGenerated` changed to expect the marked
+   error.
+2. **`Config.RequireFreshLogin`** (`crypto11.go`, `login.go`, `fresh_login_test.go`). When set,
+   `CKR_USER_ALREADY_LOGGED_IN` from `C_Login` is returned (wrapped with `%w`) instead of being
+   accepted, whatever v2's login record says. Without it, a Context takes over another Context's
+   login in the same process when the PIN digests match, so it can't prove that its own PIN is
+   right. `Configure` refuses the option together with `LoginNotSupported`, before it loads the
+   module. A successful fresh login sets the Context's `freshLogin` flag.
+3. **`Context.LogoutAndClose`** (`crypto11.go`, `fresh_login_test.go`). Runs `Close`'s teardown
+   inside the same `closeOnce` (so it waits for operations in flight and closes the pool), with
+   `C_Logout` on the persistent session before that session closes. It returns the logout error,
+   joined with whatever `Close` returns. On a Context that wasn't configured with
+   `RequireFreshLogin`, or one that is already closed, it returns an error and does nothing else.
+   It leaves the login record alone: the next successful `C_Login` replaces it. PKCS#11 logout ends
+   every session's login on the token, so KMD uses it only to undo the login of a one-off PIN
+   check.
+
+`docs/maintenance.md` (this file) is the fourth change, and `.github/workflows/release.yml` is
+deleted: it publishes a signed GitHub Release on any `v*` tag, which must never happen under the
+`mattermost` organization for this fork. Upstream's other workflows run on pushes and pull
+requests to `master` only, so they don't run for this branch.
+
+Dropped from the v1 fork because v2 already has them: the nonce-length checks, `%w` wrapping in
+the AEAD code, and closing the persistent session when `Configure` fails. Dropped because KMD owns
+its SoftHSM fixture now: `testdata/softhsm/` and the `native` workflow. The v1 fork's shim-driven
+tests of logout and close failures have no replacement.
+
+## Tests
+
+Upstream's `TestMain` runs no ordinary test when `PKCS11_MODULE` is empty, so a run without it
+passes while testing nothing. Run with a module and read the result by test name:
+
+```sh
+PKCS11_MODULE=/path/to/libsofthsm2.so go test -race -count=1 -json ./... > out.json
+```
+
+and check that each of `TestSealErrorFromCallback`, `TestSealErrorFromSession`,
+`TestSealErrorCause`, `TestRequireFreshLoginRefusesExistingLogin`,
+`TestRequireFreshLoginNeedsLogin`, `TestRequireFreshLoginConcurrentCandidates` and
+`TestLogoutAndClose` reports `pass`. KMD's CI runs this in its SoftHSM image (SoftHSMv2 `main`,
+which also has ML-DSA).
+
+## Rebasing on a later v2 release
+
+1. `git fetch upstream` and `git rebase vX.Y.Z` (or `git merge`). The patches touch `aead.go`,
+   `crypto11.go` and `login.go`; expect conflicts around `Seal`'s final `panic`, `Configure`'s
+   login block and `Close`.
+2. Run the tests above. Check that upstream hasn't added what a patch does (a `SealError`-like
+   marker, a fresh-login option) and, if it has, drop that patch.
+3. Push the branch with `git push --force-with-lease origin crypto11_MM-70954-p17-v2-kmd-patches`.
+   **Never push tags to this repository, and never push anything to `upstream`.**
+4. In KMD: `go get github.com/mattermost/crypto11/v2@<commit>`, which writes the pseudo-version
+   into the `replace`, then `go mod tidy`, and run KMD's suites.
+
+The fork has no tags, so the pseudo-version Go computes is not based on a `v2.0.x` tag.
