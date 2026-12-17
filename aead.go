@@ -39,6 +39,14 @@ var errAEADOutputLength = errors.New("crypto11: the token returned GCM output of
 
 var errGCMIVNotGenerated = errors.New("crypto11: UseGCMIVFromHSM is set but the token did not generate a GCM IV")
 
+// SealError is the value Seal panics with for a failure of its session or its native operation.
+// Callers may recover this exact type without hiding programmer panics. Unwrap returns the
+// underlying error, so errors.Is and errors.As still find a pkcs11.Error in it.
+type SealError struct{ Err error }
+
+func (e *SealError) Error() string { return e.Err.Error() }
+func (e *SealError) Unwrap() error { return e.Err }
+
 // minGCMNonceSize is the shortest GCM IV NewGCM accepts: 96 bits, as NIST SP 800-38D recommends.
 const minGCMNonceSize = 12
 
@@ -168,7 +176,10 @@ func (g genericAead) Seal(dst, nonce, plaintext, additionalData []byte) []byte {
 
 		return
 	}); err != nil {
-		panic(err)
+		// Every error here is a failure of the token or of getting a session, not a caller bug, so
+		// it is marked: a caller recovers *SealError and nothing else. errGCMNonceLength, a caller
+		// bug raised before a session is taken, stays unmarked.
+		panic(&SealError{Err: err})
 	}
 	dst = append(dst, result...)
 	return dst
