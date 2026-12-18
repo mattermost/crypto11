@@ -87,8 +87,8 @@ func TestGCMIVFromHSMNotGenerated(t *testing.T) {
 		aead, err := key.NewGCM()
 		require.NoError(t, err)
 		nonce := make([]byte, aead.NonceSize())
-		assert.Equal(t, errGCMIVNotGenerated, sealPanic(aead, nonce),
-			"Seal returned ciphertext under an IV the token did not generate")
+		assert.Equal(t, &SealError{Err: errGCMIVNotGenerated}, sealPanic(aead, nonce),
+			"Seal returned ciphertext under an IV the token did not generate, or did not mark the failure")
 		assert.Equal(t, errGCMNonceLength, sealPanic(aead, nil))
 	})
 }

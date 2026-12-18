@@ -274,6 +274,10 @@ type Context struct {
 	// withObjectSession), one caller at a time under persistentMu.
 	persistentSession pkcs11.SessionHandle
 	persistentMu      sync.Mutex
+
+	// freshLogin is set when this Context's own C_Login succeeded under RequireFreshLogin, so
+	// LogoutAndClose knows it owns the token's login.
+	freshLogin bool
 }
 
 // Signer is a PKCS#11 key that implements crypto.Signer.
@@ -442,6 +446,11 @@ type Config struct {
 	// more than one key operation at a time.
 	PoolWaitTimeout time.Duration
 
+	// RequireFreshLogin makes Configure fail when the token is already logged in, with the
+	// CKR_USER_ALREADY_LOGGED_IN the token answered, instead of accepting that login as
+	// another Context's. It is incompatible with LoginNotSupported.
+	RequireFreshLogin bool
+
 	// LoginNotSupported should be set to true for tokens that do not support logging in.
 	LoginNotSupported bool
 
@@ -593,6 +602,10 @@ func (mc moduleCtx) Close() error {
 
 // Configure creates a new Context based on the supplied PKCS#11 configuration.
 func Configure(config *Config) (*Context, error) {
+	if config.RequireFreshLogin && config.LoginNotSupported {
+		return nil, errors.New("crypto11: RequireFreshLogin needs login support and can't be combined with LoginNotSupported")
+	}
+
 	// Check for exactly one way to select a token
 	var fields []string
 	if config.SlotNumber != nil {
@@ -711,11 +724,12 @@ func Configure(config *Config) (*Context, error) {
 		} else {
 			pin = []byte(instance.cfg.Pin)
 		}
-		// login wipes the PIN, and accepts CKR_USER_ALREADY_LOGGED_IN only for the PIN this
-		// process logged the token in with.
-		if err = instance.login(userType, pin); err != nil {
+		// login wipes the PIN. It accepts CKR_USER_ALREADY_LOGGED_IN only for the PIN this
+		// process logged the token in with, and not at all under RequireFreshLogin.
+		if err = instance.login(userType, pin, config.RequireFreshLogin); err != nil {
 			return nil, fmt.Errorf("failed to log into long term session: %w", err)
 		}
+		instance.freshLogin = config.RequireFreshLogin
 	}
 
 	// Drop our references to the PIN now that login is complete; neither is
@@ -850,11 +864,40 @@ func loadConfigFromFile(configLocation string) (*Config, error) {
 // until a garbage collection. A closed Context cannot be reused.
 // Close is idempotent: calling it more than once is safe and returns nil on subsequent calls.
 func (c *Context) Close() error {
+	_, err := c.teardown(false)
+	return err
+}
+
+// LogoutAndClose is Close for a Context configured with RequireFreshLogin: after waiting for
+// operations in flight and closing the pool, it calls C_Logout on the persistent session, then
+// closes that session and releases the module reference as Close does. It returns the logout
+// error, joined with the error Close would return, and does nothing else but return an error when
+// the Context was not configured with RequireFreshLogin, its login was not a fresh one, or it is
+// already closed. The login record is left alone: the next successful C_Login replaces it.
+//
+// PKCS#11 logout ends the login of every session of the application on that token, not only this
+// Context's. Use it only to undo a login this Context owns, never on a Context that serves
+// operations while others share the token.
+func (c *Context) LogoutAndClose() error {
+	if !c.freshLogin {
+		return errors.New("crypto11: LogoutAndClose needs a Context configured with RequireFreshLogin")
+	}
+	ran, err := c.teardown(true)
+	if !ran {
+		return errors.New("crypto11: LogoutAndClose on a closed Context")
+	}
+	return err
+}
+
+// teardown closes the Context, logging the token out first when logout is set, and reports
+// whether this call did the closing. Close and LogoutAndClose share it, and its sync.Once, so
+// that whichever runs first is the only one that tears down.
+func (c *Context) teardown(logout bool) (ran bool, err error) {
 	// sync.Once guarantees the teardown runs exactly once even if Close is
 	// called concurrently or repeatedly. Running it twice would double-close the
 	// pool and trip moduleCtx.Close's refcount panic.
-	var err error
 	c.closeOnce.Do(func() {
+		ran = true
 		// Keep new operations out, wake those waiting for a pooled session, and
 		// wait for every operation that holds a session.
 		c.opsMu.Lock()
@@ -873,6 +916,11 @@ func (c *Context) Close() error {
 		// Nothing is checked out any more, so this returns at once.
 		c.pool.Close()
 
+		var logoutErr error
+		if logout {
+			logoutErr = c.ctx.Logout(c.persistentSession)
+		}
+
 		// Close our long-term session. We ignore any returned error,
 		// since we plan to kill our collection to the library anyway.
 		_ = c.ctx.CloseSession(c.persistentSession)
@@ -880,8 +928,8 @@ func (c *Context) Close() error {
 
 		// Drop reference to the held context. May destroy the module instance
 		// if this is the last reference to it.
-		err = c.ctx.Close()
+		err = errors.Join(logoutErr, c.ctx.Close())
 	})
 
-	return err
+	return ran, err
 }
