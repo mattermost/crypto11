@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Mattermost fork: maintenance
 
-This branch (`crypto11_MM-70954-p17-v2-kmd-patches`) is Mattermost's fork of
+The `mattermost-v2` branch is Mattermost's fork of
 [eclipse-keypont/crypto11](https://github.com/eclipse-keypont/crypto11), on v2, for the
 [KMD plugin](https://github.com/mattermost/mattermost-plugin-kmd). The module path stays
 `github.com/eclipse-keypont/crypto11/v2`, so KMD imports the upstream path and a `replace` in its
@@ -14,6 +14,14 @@ This branch (`crypto11_MM-70954-p17-v2-kmd-patches`) is Mattermost's fork of
 ## Upstream base
 
 Tag `v2.0.3` (`1dc0243`). Everything else here is upstream's.
+
+## Branches
+
+- `master` is an unchanged copy of upstream's `master`. Nothing of Mattermost's goes on it; it is
+  brought up to date with GitHub's "Sync fork".
+- `mattermost-v2` is the branch KMD pins. It started at the upstream base above. Mattermost's
+  changes reach it only through reviewed pull requests, merged with a merge commit, so every commit
+  KMD has pinned stays on the branch.
 
 ## What the fork changes, and why
 
@@ -72,15 +80,17 @@ only for `master`. Run them by hand, against a SoftHSMv2 `main` build with OpenS
 (`.github/actions/setup-softhsmv2-pqc` says how upstream builds one); the P17 run used KMD's
 SoftHSM fixture image, which has that build.
 
-## Rebasing on a later v2 release
+## Taking a later v2 release
 
-1. `git fetch upstream` and `git rebase vX.Y.Z` (or `git merge`). The patches touch `aead.go`,
-   `crypto11.go` and `login.go`; expect conflicts around `Seal`'s final `panic`, `Configure`'s
-   login block and `Close`.
+1. `git fetch upstream --tags`, then on a new branch from `mattermost-v2`, `git merge vX.Y.Z`. The
+   patches touch `aead.go`, `crypto11.go` and `login.go`; expect conflicts around `Seal`'s final
+   `panic`, `Configure`'s login block and `Close`, and on `.github/workflows/release.yml` if
+   upstream changed it (keep it deleted).
 2. Run the tests above. Check that upstream hasn't added what a patch does (a `SealError`-like
    marker, a fresh-login option) and, if it has, drop that patch.
-3. Push the branch with `git push --force-with-lease origin crypto11_MM-70954-p17-v2-kmd-patches`.
-   **Never push tags to this repository, and never push anything to `upstream`.**
+3. Push the branch to `origin` and open a pull request into `mattermost-v2`; merge it with a merge
+   commit once reviewed. **Never push tags to this repository, and never push anything to
+   `upstream`.**
 4. In KMD: get the pseudo-version with `go list -m -json github.com/mattermost/crypto11/v2@<commit>`
    (`go get` of that path objects that the module declares the eclipse path), write it into the
    `replace` in `go.mod`, run `go mod tidy`, and run KMD's suites.
