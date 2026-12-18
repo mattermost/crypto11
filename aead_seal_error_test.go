@@ -69,9 +69,11 @@ func TestSealErrorFromSession(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ctx.Close() })
 	skipIfMechUnsupported(t, ctx, pkcs11.CKM_AES_GCM)
-	key, err := ctx.GenerateSecretKey(randomBytes(), 256, CipherAES)
+	id := randomBytes()
+	key, err := ctx.GenerateSecretKey(id, 256, CipherAES)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = key.Delete() })
+	// The test closes ctx, so the key is deleted through a Context of its own.
+	t.Cleanup(func() { deleteSecretKey(t, id) })
 	aead, err := key.NewGCM()
 	require.NoError(t, err)
 	nonce := randomBytes()[:aead.NonceSize()]
