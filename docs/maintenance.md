@@ -67,8 +67,10 @@ PKCS11_MODULE=/path/to/libsofthsm2.so go test -race -count=1 -json ./... > out.j
 and check that each of `TestSealErrorFromCallback`, `TestSealErrorFromSession`,
 `TestSealErrorCause`, `TestRequireFreshLoginRefusesExistingLogin`,
 `TestRequireFreshLoginNeedsLogin`, `TestRequireFreshLoginConcurrentCandidates` and
-`TestLogoutAndClose` reports `pass`. KMD's CI runs this in its SoftHSM image (SoftHSMv2 `main`,
-which also has ML-DSA).
+`TestLogoutAndClose` reports `pass`. Nothing runs these automatically: upstream's workflows run
+only for `master`. Run them by hand, against a SoftHSMv2 `main` build with OpenSSL 3.5
+(`.github/actions/setup-softhsmv2-pqc` says how upstream builds one); the P17 run used KMD's
+SoftHSM fixture image, which has that build.
 
 ## Rebasing on a later v2 release
 
@@ -79,7 +81,8 @@ which also has ML-DSA).
    marker, a fresh-login option) and, if it has, drop that patch.
 3. Push the branch with `git push --force-with-lease origin crypto11_MM-70954-p17-v2-kmd-patches`.
    **Never push tags to this repository, and never push anything to `upstream`.**
-4. In KMD: `go get github.com/mattermost/crypto11/v2@<commit>`, which writes the pseudo-version
-   into the `replace`, then `go mod tidy`, and run KMD's suites.
+4. In KMD: get the pseudo-version with `go list -m -json github.com/mattermost/crypto11/v2@<commit>`
+   (`go get` of that path objects that the module declares the eclipse path), write it into the
+   `replace` in `go.mod`, run `go mod tidy`, and run KMD's suites.
 
 The fork has no tags, so the pseudo-version Go computes is not based on a `v2.0.x` tag.
