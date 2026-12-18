@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 Mattermost, Inc.
+# SPDX-License-Identifier: MIT
+
+name: Mattermost v2 tests
+
+# Upstream's workflows run only for master, so this one tests the mattermost-v2
+# branch: every pull request into it, including the ones that merge a new
+# upstream release, and every push to it. It is Mattermost's own file, so
+# merging an upstream release never conflicts with it. See docs/maintenance.md.
+
+on:
+  pull_request:
+    branches: [mattermost-v2]
+  push:
+    branches: [mattermost-v2]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build & test (SoftHSMv2 PQC)
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          cache: true
+
+      - name: go vet
+        run: go vet ./...
+
+      # Builds SoftHSMv2 main against the runner's OpenSSL 3.5 and exports
+      # PKCS11_MODULE. It fails the job if the module isn't built, so the test
+      # step never runs without a token.
+      - name: Set up SoftHSMv2 (PQC)
+        uses: ./.github/actions/setup-softhsmv2-pqc
+
+      - name: Test
+        run: go test -count=1 -race ./...

@@ -53,10 +53,13 @@ on `v2.0.3`.
    every session's login on the token, so KMD uses it only to undo the login of a one-off PIN
    check.
 
-`docs/maintenance.md` (this file) is the fourth change, and `.github/workflows/release.yml` is
-deleted: it publishes a signed GitHub Release on any `v*` tag, which must never happen under the
-`mattermost` organization for this fork. Upstream's other workflows run on pushes and pull
-requests to `master` only, so they don't run for this branch.
+`docs/maintenance.md` (this file) is the fourth change, and `.github/workflows/mattermost-v2.yml`
+(see Tests) the fifth. `.github/workflows/release.yml` is deleted: it publishes a signed GitHub
+Release on any `v*` tag, which must never happen under the `mattermost` organization for this fork.
+A tag runs the workflow file of the commit it points at, and `master` and upstream's tags still have
+`release.yml`, so the deletion is only a backstop: the repository's settings are what stop it. A tag
+ruleset blocks creating `v*` tags, and the workflows on `master` are disabled. Upstream's other
+workflows are triggered for `master` (pushes, pull requests, schedules), not for this branch.
 
 Dropped from the v1 fork because v2 already has them: the nonce-length checks, `%w` wrapping in
 the AEAD code, and closing the persistent session when `Configure` fails. Dropped because KMD owns
@@ -75,10 +78,13 @@ PKCS11_MODULE=/path/to/libsofthsm2.so go test -race -count=1 -json ./... > out.j
 and check that each of `TestSealErrorFromCallback`, `TestSealErrorFromSession`,
 `TestSealErrorCause`, `TestRequireFreshLoginRefusesExistingLogin`,
 `TestRequireFreshLoginNeedsLogin`, `TestRequireFreshLoginConcurrentCandidates` and
-`TestLogoutAndClose` reports `pass`. Nothing runs these automatically: upstream's workflows run
-only for `master`. Run them by hand, against a SoftHSMv2 `main` build with OpenSSL 3.5
+`TestLogoutAndClose` reports `pass`. Run them against a SoftHSMv2 `main` build with OpenSSL 3.5
 (`.github/actions/setup-softhsmv2-pqc` says how upstream builds one); the P17 run used KMD's
 SoftHSM fixture image, which has that build.
+
+`.github/workflows/mattermost-v2.yml` runs the whole suite that way, with upstream's setup action,
+on every pull request into `mattermost-v2` and every push to it. The setup action fails the job if
+it can't build the module, so the tests never run without one.
 
 ## Taking a later v2 release
 
@@ -89,7 +95,7 @@ SoftHSM fixture image, which has that build.
 2. Run the tests above. Check that upstream hasn't added what a patch does (a `SealError`-like
    marker, a fresh-login option) and, if it has, drop that patch.
 3. Push the branch to `origin` and open a pull request into `mattermost-v2`; merge it with a merge
-   commit once reviewed. **Never push tags to this repository, and never push anything to
+   commit once reviewed and the Mattermost v2 tests pass. **Never push tags to this repository, and never push anything to
    `upstream`.**
 4. In KMD: get the pseudo-version with `go list -m -json github.com/mattermost/crypto11/v2@<commit>`
    (`go get` of that path objects that the module declares the eclipse path), write it into the
